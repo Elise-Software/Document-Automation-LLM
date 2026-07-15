@@ -1,0 +1,154 @@
+services:
+  document-service:
+    image: port-project-document-service
+    build:
+      context: ./rust-service
+      dockerfile: Dockerfile
+      network: host
+      args:
+        RUST_BASE_IMAGE: port-project-base-rust:1.95
+        DEBIAN_BASE_IMAGE: port-project-base-debian:bookworm-slim
+    environment:
+      DOCUMENT_SERVICE_HOST: 0.0.0.0
+      DOCUMENT_SERVICE_PORT: 8001
+      DOCUMENT_SERVICE_PUBLIC_BASE_URL: ${DOCUMENT_SERVICE_PUBLIC_BASE_URL:-http://192.168.100.202}
+      PORT_PROJECT_INTERNAL_TOKEN: ${PORT_PROJECT_INTERNAL_TOKEN:?PORT_PROJECT_INTERNAL_TOKEN is required}
+      PORT_PROJECT_DOWNLOAD_TOKEN_TTL_SECONDS: ${PORT_PROJECT_DOWNLOAD_TOKEN_TTL_SECONDS:-3600}
+      MARKDOWN_PDF_INTERNAL_BASE_URL: http://markdown-pdf-service:8003
+      PORT_PROJECT_TEMPLATE_DIR: /app/templates
+      PORT_PROJECT_LEGACY_WORKDIR: /app/DB
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./rust-service/DB:/app/DB
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - port-project
+
+  search-service:
+    image: port-project-search-service
+    build:
+      context: ./search-service
+      dockerfile: Dockerfile
+      network: host
+      args:
+        PYTHON_BASE_IMAGE: port-project-base-python:3.11-slim
+    environment:
+      SEARCH_SERVICE_HOST: 0.0.0.0
+      SEARCH_SERVICE_PORT: 8002
+      DOCUMENT_FILLER_API_URL: ${DOCUMENT_FILLER_API_URL:-http://192.168.100.13:8000/v1/chat/completions}
+      DOCUMENT_FILLER_MODEL_ID: ${DOCUMENT_FILLER_MODEL_ID:-gemma-4-31b-it}
+      SEARCH_HIGH_RANK_GROUPS: ${SEARCH_HIGH_RANK_GROUPS:-개발자,관리자,팀장}
+      SEARCH_LOW_RANK_GROUPS: ${SEARCH_LOW_RANK_GROUPS:-사원}
+      SEARCH_EMAIL_RANK_OVERRIDES: ${SEARCH_EMAIL_RANK_OVERRIDES:-}
+      SEARCH_ALLOW_LEGACY_EMAIL_RANK_FALLBACK: ${SEARCH_ALLOW_LEGACY_EMAIL_RANK_FALLBACK:-false}
+      SEARCH_ROUTER_MODE: ${SEARCH_ROUTER_MODE:-heuristic}
+      SEARCH_GENERATE_ANSWER: ${SEARCH_GENERATE_ANSWER:-true}
+      RAG_TOP_K: ${RAG_TOP_K:-5}
+      RAG_MAX_CONTEXT_CHARS: ${RAG_MAX_CONTEXT_CHARS:-160000}
+      RAG_MAX_DOC_CHARS: ${RAG_MAX_DOC_CHARS:-160000}
+      RAG_TOKEN_CACHE_FILE: /app/output/cache/bm25_tokens.json
+      PORT_PROJECT_INTERNAL_TOKEN: ${PORT_PROJECT_INTERNAL_TOKEN:?PORT_PROJECT_INTERNAL_TOKEN is required}
+      LEGACY_MD_INDEXER_DIR: /app/legacy-md-indexer-main
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./search-service/legacy-md-indexer-main/processed_md:/app/legacy-md-indexer-main/processed_md:ro
+      - ./search-service/legacy-md-indexer-main/file_catalog.json:/app/legacy-md-indexer-main/file_catalog.json:ro
+      - ./search-service/legacy-md-indexer-main/users.json:/app/legacy-md-indexer-main/users.json:ro
+      - ./search-service/output:/app/output
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - port-project
+
+  markdown-pdf-service:
+    image: port-project-markdown-pdf-service
+    build:
+      context: ./markdown-pdf-service
+      dockerfile: Dockerfile
+      network: host
+      args:
+        PYTHON_BASE_IMAGE: port-project-base-python:3.11-slim
+    environment:
+      MARKDOWN_PDF_SERVICE_HOST: 0.0.0.0
+      MARKDOWN_PDF_SERVICE_PORT: 8003
+      MARKDOWN_PDF_PUBLIC_BASE_URL: ${MARKDOWN_PDF_PUBLIC_BASE_URL:-http://192.168.100.202}
+      MARKDOWN_PDF_OUTPUT_DIR: /app/output
+      PORT_PROJECT_INTERNAL_TOKEN: ${PORT_PROJECT_INTERNAL_TOKEN:?PORT_PROJECT_INTERNAL_TOKEN is required}
+      PORT_PROJECT_DOWNLOAD_TOKEN_TTL_SECONDS: ${PORT_PROJECT_DOWNLOAD_TOKEN_TTL_SECONDS:-3600}
+      MARKDOWN_PDF_RETENTION_CONFIG: /app/config/retention.yml
+      MARKDOWN_PDF_GRANT_DB: /app/output/.grants.db
+      MARKDOWN_PDF_LOG_LEVEL: ${MARKDOWN_PDF_LOG_LEVEL:-INFO}
+      CHROMIUM_EXECUTABLE_PATH: /usr/bin/chromium
+      CHROMIUM_DISABLE_SANDBOX: "true"
+    ports:
+      - "${MARKDOWN_PDF_SERVICE_PORT:-8003}:8003"
+    volumes:
+      - ./markdown-pdf-service/output:/app/output
+      - ./markdown-pdf-service/config:/app/config:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - port-project
+
+  web-service:
+    image: port-project-web-service
+    build:
+      context: ./web-service
+      dockerfile: Dockerfile
+      network: host
+      args:
+        PYTHON_BASE_IMAGE: port-project-base-python:3.11-slim
+    environment:
+      WEB_SERVICE_HOST: 0.0.0.0
+      WEB_SERVICE_PORT: 8004
+      WEB_SERVICE_PUBLIC_BASE_URL: ${WEB_SERVICE_PUBLIC_BASE_URL:-http://192.168.100.202}
+      PORT_PROJECT_INTERNAL_TOKEN: ${PORT_PROJECT_INTERNAL_TOKEN:?PORT_PROJECT_INTERNAL_TOKEN is required}
+    ports:
+      - "${WEB_SERVICE_PORT:-8004}:8004"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - port-project
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - port-project
+
+networks:
+  port-project:
+    name: port-project
+
+volumes:
+  caddy_data:
+  caddy_config:
